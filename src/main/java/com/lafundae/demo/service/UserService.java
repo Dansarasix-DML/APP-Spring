@@ -1,9 +1,9 @@
 package com.lafundae.demo.service;
 
 import com.lafundae.demo.model.User;
+import com.lafundae.demo.repository.UserRepository;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,47 +15,39 @@ import java.util.Optional;
 @Service
 public class UserService {
 
-    private final List<User> users = new ArrayList<>();
-    private Long nextId = 1L;
+    private final UserRepository userRepository;
 
-    /**
-     * Retorna todos los usuarios
-     */
+    // Inyección de dependencias por constructor
+    public UserService(UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+
     public List<User> getAllUsers() {
-        return users;
+        return userRepository.findAll();
     }
 
-    /**
-     * Busca un usuario por id
-     */
     public Optional<User> getUserById(Long id) {
-        return users.stream().filter(u -> u.getId().equals(id)).findFirst();
+        return userRepository.findById(id);
     }
 
-    /**
-     * Crea un nuevo usuario
-     */
     public User createUser(String name, String email) {
-        User user = new User(nextId++, name, email);
-        users.add(user);
-        return user;
+        User user = new User(name, email);
+        return userRepository.save(user);
     }
 
-    /**
-     * Actualiza un usuario existente
-     */
     public Optional<User> updateUser(Long id, String name, String email) {
-        return getUserById(id).map(u -> {
+        return userRepository.findById(id).map(u -> {
             u.setName(name);
             u.setEmail(email);
-            return u;
+            return userRepository.save(u);
         });
     }
 
-    /**
-     * Elimina un usuario por id
-     */
     public boolean deleteUser(Long id) {
-        return users.removeIf(u -> u.getId().equals(id));
+        if(userRepository.existsById(id)) {
+            userRepository.deleteById(id);
+            return true;
+        }
+        return false;
     }
 }

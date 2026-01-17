@@ -406,3 +406,277 @@ La App expone los siguientes endpoints para la gestión de usuarios:
 *   **Descripción:** Elimina un usuario por su ID.
 *   **Respuesta Exitosa (204 No Content):** No hay contenido en la respuesta.
 *   **Ejemplo de Respuesta:** ![cap07](<img/Captura de pantalla 2026-01-17 191334.png>)
+
+## Pasando a una Base de Datos
+
+Anteriormente, en la creación del proyecto puse las dependencias necesarias para trabajar con una base de datos como era **MySQL**. Vamos a modificar el proyecto en cuestión para que nuestra app trabaje con una base de datos y no en memoria. Además, usaremos **Mockito** para realizar tests y verificar que nuestra app funciona sin ensuciar la base de datos.
+
+### Dependencias nuevas
+
+Debemos agregar la dependencia de Mockito que es la siguiente:
+
+```xml
+<dependency>
+	<groupId>org.mockito</groupId>
+	<artifactId>mockito-core</artifactId>
+	<scope>test</scope>
+</dependency>
+```
+
+El siguiente paso es modificar las properties de la app para que trabaje con una base de datos.
+
+```properties
+spring.datasource.url=jdbc:mysql://localhost:3306/bd_project?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+spring.datasource.username=username_bd
+spring.datasource.password=pass_bd
+
+spring.jpa.hibernate.ddl-auto=update
+spring.jpa.show-sql=true
+spring.jpa.database-platform=org.hibernate.dialect.MySQL8D
+```
+Donde:
+* **`bd_project`** es el nombre de la base de datos.
+* **`username_bd`** es el nombre de usuario de la base de datos.
+* **`pass_bd`** es la contraseña de la base de datos.
+
+### Modificación del Modelo
+
+Nuestro modelo ahora deberá tener las dependencias necesarias para trabajar con una base de datos.
+
+```java
+package com.lafundae.demo.model;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+
+/**
+ * Clase que representa un usuario.
+ * 
+ * Para simplificar, almacenamos id, nombre y email.
+ */
+@Entity
+public class User {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String name;
+    private String email;
+
+    public User() {} // necesario para JPA
+
+    public User(Long id, String name, String email) {
+        this.id = id;
+        this.name = name;
+        this.email = email;
+    }
+
+    public User(String name, String email) {
+        this.name = name;
+        this.email = email;
+    }
+
+    // Getters y setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+}
+```
+
+* **`@Entity`** → le dice a JPA que esto es una tabla.
+* **`@Id + @GeneratedValue`** → clave primaria auto-incremental.
+
+### Creación del Repositorio
+
+Creamos la carpeta `repository` y el archivo `UserRepository.java`.
+
+```java
+package com.lafundae.demo.repository;
+
+import com.lafundae.demo.model.User;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface UserRepository extends JpaRepository<User, Long> {
+    // Aquí puedes agregar métodos custom si quieres
+}
+```
+* `JpaRepository` te da CRUD completo sin escribir código.
+* Spring Boot inyectará este repositorio donde lo necesitemos.
+### Modificación del Servicio
+
+```java
+package com.lafundae.demo.service;
+
+import com.lafundae.demo.model.User;
+import com.lafundae.demo.repository.UserRepository;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Servicio que gestiona usuarios.
+ * 
+ * @Service indica a Spring que esta clase es un componente inyectable.
+ */
+@Service
+public class UserService {
+
+    private final UserRepository userRepository;
+
+    // Inyección de dependencias por constructor
+    public UserService(UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+
+    public List<User> getAllUsers() {
+        return userRepository.findAll();
+    }
+
+    public Optional<User> getUserById(Long id) {
+        return userRepository.findById(id);
+    }
+
+    public User createUser(String name, String email) {
+        User user = new User(name, email);
+        return userRepository.save(user);
+    }
+
+    public Optional<User> updateUser(Long id, String name, String email) {
+        return userRepository.findById(id).map(u -> {
+            u.setName(name);
+            u.setEmail(email);
+            return userRepository.save(u);
+        });
+    }
+
+    public boolean deleteUser(Long id) {
+        if(userRepository.existsById(id)) {
+            userRepository.deleteById(id);
+            return true;
+        }
+        return false;
+    }
+}
+```
+Lo único que cambia es que ahora todos los métodos usan JPA y persisten en MySQL.
+
+No hace falta modificar el controlador unciona igual porque está usando el servicio inyectado.
+
+### Pruebas con Mockito
+
+Creamos el archivo `UserServiceTest.java` para hacer pruebas.
+
+```java
+package com.lafundae.demo.service;
+
+import com.lafundae.demo.model.User;
+import com.lafundae.demo.repository.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class UserServiceTest {
+
+    @Mock
+    private UserRepository userRepository; // mock de la BD
+
+    @InjectMocks
+    private UserService userService; // servicio real que usamos
+
+    @BeforeEach
+    void setUp() {
+        MockitoAnnotations.openMocks(this); // inicializa @Mock y @InjectMocks
+    }
+
+    @Test
+    void testCreateUser() {
+        User mockUser = new User("Daniel", "daniel@example.com");
+
+        when(userRepository.save(any(User.class))).thenReturn(mockUser);
+
+        User created = userService.createUser("Daniel", "daniel@example.com");
+
+        assertNotNull(created);
+        assertEquals("Daniel", created.getName());
+        verify(userRepository, times(1)).save(any(User.class)); // verifica que save se llamó
+    }
+
+    @Test
+    void testGetUserById() {
+        User mockUser = new User("Daniel", "daniel@example.com");
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(mockUser));
+
+        Optional<User> fetched = userService.getUserById(1L);
+
+        assertTrue(fetched.isPresent());
+        assertEquals("Daniel", fetched.get().getName());
+        verify(userRepository, times(1)).findById(1L); // verifica que findById se llamó
+    }
+
+    @Test
+    void testUpdateUser() {
+        User mockUser = new User("Old", "old@example.com");
+        when(userRepository.findById(1L)).thenReturn(Optional.of(mockUser));
+        when(userRepository.save(any(User.class))).thenReturn(mockUser);
+
+        Optional<User> updated = userService.updateUser(1L, "New", "new@example.com");
+
+        assertTrue(updated.isPresent());
+        assertEquals("New", updated.get().getName());
+        verify(userRepository, times(1)).save(mockUser);
+    }
+
+    @Test
+    void testDeleteUser() {
+        when(userRepository.existsById(1L)).thenReturn(true);
+        doNothing().when(userRepository).deleteById(1L);
+
+        boolean result = userService.deleteUser(1L);
+
+        assertTrue(result);
+        verify(userRepository, times(1)).deleteById(1L);
+    }
+}
+```
+
+Y con el comando
+
+```bash
+./mvnw test
+```
+hacemos las pruebas pertinentes.
+
+![cap08](<img/Captura de pantalla 2026-01-17 195812.png>)
+
+Si no hay errores, significa que nuestra app funciona correctamente sin necesidad de ensuciar la base de datos.
+
+Al iniciar la aplicación como hicimos antes, se crea una tabla con los usuarios.
+
+![cap09](<img/Captura de pantalla 2026-01-17 200145.png>)
+
+## Conclusion
+
+Con estas mejoras obtenemos los siguientes beneficios:
+* Persistencia real en MySQL.
+* Código más limpio y desacoplado.
+* Fácil de testear con Mockito.
+* Puedes cambiar de MySQL a Postgres o H2 solo cambiando la URL y el driver.
+* No tienes que cambiar tu controlador → el frontend funciona igual.
